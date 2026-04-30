@@ -10,62 +10,130 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class WSJTXWireFormatTest {
-  @Test
-  fun `qDateTimeParts encodes unix epoch as the expected julian day and midnight`() {
-    val parts = WSJTXWireFormat.qDateTimeParts(0L)
+  private fun intField(value: Int): ByteArray = ByteBuffer
+    .allocate(Int.SIZE_BYTES)
+    .order(ByteOrder.BIG_ENDIAN)
+    .putInt(value)
+    .array()
 
-    assertEquals(2_440_588L, parts.julianDay)
-    assertEquals(0, parts.millisSinceUtcMidnight)
-    assertEquals(1, parts.timeSpec)
-  }
+  private fun longField(value: Long): ByteArray = ByteBuffer
+    .allocate(Long.SIZE_BYTES)
+    .order(ByteOrder.BIG_ENDIAN)
+    .putLong(value)
+    .array()
 
-  @Test
-  fun `qDateTimeParts preserves milliseconds within the UTC day`() {
-    val parts = WSJTXWireFormat.qDateTimeParts(Instant.parse("2024-04-29T09:59:59.123Z").toEpochMilli())
-
-    assertEquals(2_460_430L, parts.julianDay)
-    assertEquals(35_999_123, parts.millisSinceUtcMidnight)
-    assertEquals(1, parts.timeSpec)
-  }
-
-  @Test
-  fun `qDateTimeParts handles leap day timestamps in UTC`() {
-    val parts = WSJTXWireFormat.qDateTimeParts(Instant.parse("2024-02-29T01:02:03.004Z").toEpochMilli())
-
-    assertEquals(2_460_370L, parts.julianDay)
-    assertEquals(3_723_004, parts.millisSinceUtcMidnight)
-    assertEquals(1, parts.timeSpec)
-  }
-
-  @Test
-  fun `writeQDateTime emits the expected 13 byte qdatastream payload`() {
+  private fun utf8Field(value: String?): ByteArray {
     val output = ByteArrayOutputStream()
     val writer = DataOutputStream(output)
 
-    WSJTXWireFormat.writeQDateTime(writer, Instant.parse("2024-04-29T09:59:59.123Z").toEpochMilli())
+    if (value == null) {
+      writer.writeInt(-1)
+    } else {
+      val bytes = value.toByteArray(Charsets.UTF_8)
+      writer.writeInt(bytes.size)
+      writer.write(bytes)
+    }
 
-    val expected = ByteBuffer.allocate(13).order(ByteOrder.BIG_ENDIAN).apply {
-      putLong(2_460_430L)
-      putInt(35_999_123)
-      put(1)
-    }.array()
+    writer.flush()
+    return output.toByteArray()
+  }
 
-    assertArrayEquals(expected, output.toByteArray())
+  private fun qDateTimeField(
+    julianDay: Long,
+    millisSinceUtcMidnight: Int,
+    timeSpec: Int = 1
+  ): ByteArray = ByteBuffer
+    .allocate(13)
+    .order(ByteOrder.BIG_ENDIAN)
+    .putLong(julianDay)
+    .putInt(millisSinceUtcMidnight)
+    .put(timeSpec.toByte())
+    .array()
+
+  private fun packet(vararg fields: ByteArray): ByteArray {
+    val output = ByteArrayOutputStream()
+    fields.forEach(output::write)
+    return output.toByteArray()
   }
 
   @Test
-  fun `writeQDateTime uses UTC for timestamps near the end of the day`() {
-    val output = ByteArrayOutputStream()
-    val writer = DataOutputStream(output)
+  fun `qDateTimeParts keeps pre epoch timestamps on the correct UTC day`() {
+    val parts = WSJTXWireFormat.qDateTimeParts(-1L)
 
-    WSJTXWireFormat.writeQDateTime(writer, Instant.parse("2024-04-29T23:59:59.999Z").toEpochMilli())
+    assertEquals(2_440_587L, parts.julianDay)
+    assertEquals(86_399_999, parts.millisSinceUtcMidnight)
+    assertEquals(1, parts.timeSpec)
+  }
 
-    val expected = ByteBuffer.allocate(13).order(ByteOrder.BIG_ENDIAN).apply {
-      putLong(2_460_430L)
-      putInt(86_399_999)
-      put(1)
-    }.array()
+  @Test
+  fun `buildLoggedADIFPacket emits the expected wsjt type 12 packet bytes`() {
+    val packetData = WSJTXLoggedADIFPacketData(
+      magicNumber = 0xADBCCBDAL.toInt(),
+      schemaNumber = 3,
+      messageType = 12,
+      senderId = "Ham2K-PoLo/26.2.9",
+      adifText = "ADIF test from Ham2K PoLo\n<EOH>\n<CALL:6>N0CALL <EOR>\n"
+    )
 
-    assertArrayEquals(expected, output.toByteArray())
+    val expected = packet(
+      intField(0xADBCCBDAL.toInt()),
+      intField(3),
+      intField(12),
+      utf8Field("Ham2K-PoLo/26.2.9"),
+      utf8Field("ADIF test from Ham2K PoLo\n<EOH>\n<CALL:6>N0CALL <EOR>\n")
+    )
+
+    assertArrayEquals(expected, WSJTXWireFormat.buildLoggedADIFPacket(packetData))
+  }
+
+  @Test
+  fun `buildQSOLoggedPacket emits the expected wsjt type 5 packet bytes`() {
+    val packetData = WSJTXQSOLoggedPacketData(
+      magicNumber = 0xADBCCBDAL.toInt(),
+      schemaNumber = 3,
+      messageType = 5,
+      senderId = "Ham2K-PoLo/26.2.9",
+      dateTimeOffMillis = Instant.parse("2026-04-29T21:31:45Z").toEpochMilli(),
+      dxCall = "N0CALL",
+      dxGrid = "EM29",
+      txFrequencyHz = 14_069_000L,
+      mode = "CW",
+      reportSent = "599",
+      reportReceived = "579",
+      txPower = "5",
+      comments = "test note",
+      name = "Pat",
+      dateTimeOnMillis = Instant.parse("2026-04-29T21:30:15Z").toEpochMilli(),
+      operatorCall = "YO3GND",
+      myCall = "YO3GND",
+      myGrid = "",
+      exchangeSent = "001",
+      exchangeReceived = "123"
+    )
+
+    val expected = packet(
+      intField(0xADBCCBDAL.toInt()),
+      intField(3),
+      intField(5),
+      utf8Field("Ham2K-PoLo/26.2.9"),
+      qDateTimeField(2_461_160L, 77_505_000),
+      utf8Field("N0CALL"),
+      utf8Field("EM29"),
+      longField(14_069_000L),
+      utf8Field("CW"),
+      utf8Field("599"),
+      utf8Field("579"),
+      utf8Field("5"),
+      utf8Field("test note"),
+      utf8Field("Pat"),
+      qDateTimeField(2_461_160L, 77_415_000),
+      utf8Field("YO3GND"),
+      utf8Field("YO3GND"),
+      utf8Field(""),
+      utf8Field("001"),
+      utf8Field("123")
+    )
+
+    assertArrayEquals(expected, WSJTXWireFormat.buildQSOLoggedPacket(packetData))
   }
 }

@@ -6,8 +6,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
-import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -51,20 +49,18 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
     } ?: false
 
     try {
-      val packet = ByteArrayOutputStream()
-      val writer = DataOutputStream(packet)
-
-      writer.writeInt(magicNumber.toLong().toInt())
-      writer.writeInt(schemaNumber.toLong().toInt())
-      writer.writeInt(messageType.toLong().toInt())
-      WSJTXWireFormat.writeUTF8(writer, senderId)
-      WSJTXWireFormat.writeUTF8(writer, adifText)
-      writer.flush()
+      val packet = WSJTXWireFormat.buildLoggedADIFPacket(WSJTXLoggedADIFPacketData(
+        magicNumber = magicNumber.toLong().toInt(),
+        schemaNumber = schemaNumber.toLong().toInt(),
+        messageType = messageType.toLong().toInt(),
+        senderId = senderId,
+        adifText = adifText
+      ))
 
       sendDatagram(
         host = host,
         port = port,
-        bytes = packet.toByteArray(),
+        bytes = packet,
         broadcast = broadcast,
         promise = promise
       )
@@ -105,35 +101,33 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
     } ?: false
 
     try {
-      val packet = ByteArrayOutputStream()
-      val writer = DataOutputStream(packet)
-
-      writer.writeInt(magicNumber.toLong().toInt())
-      writer.writeInt(schemaNumber.toLong().toInt())
-      writer.writeInt(messageType.toLong().toInt())
-      WSJTXWireFormat.writeUTF8(writer, senderId)
-      WSJTXWireFormat.writeQDateTime(writer, dateTimeOffMillis.toLong())
-      WSJTXWireFormat.writeUTF8(writer, dxCall)
-      WSJTXWireFormat.writeUTF8(writer, dxGrid)
-      writer.writeLong(txFrequencyHz.toLong())
-      WSJTXWireFormat.writeUTF8(writer, mode)
-      WSJTXWireFormat.writeUTF8(writer, reportSent)
-      WSJTXWireFormat.writeUTF8(writer, reportReceived)
-      WSJTXWireFormat.writeUTF8(writer, txPower)
-      WSJTXWireFormat.writeUTF8(writer, comments)
-      WSJTXWireFormat.writeUTF8(writer, name)
-      WSJTXWireFormat.writeQDateTime(writer, dateTimeOnMillis.toLong())
-      WSJTXWireFormat.writeUTF8(writer, operatorCall)
-      WSJTXWireFormat.writeUTF8(writer, myCall)
-      WSJTXWireFormat.writeUTF8(writer, myGrid)
-      WSJTXWireFormat.writeUTF8(writer, exchangeSent)
-      WSJTXWireFormat.writeUTF8(writer, exchangeReceived)
-      writer.flush()
+      val packet = WSJTXWireFormat.buildQSOLoggedPacket(WSJTXQSOLoggedPacketData(
+        magicNumber = magicNumber.toLong().toInt(),
+        schemaNumber = schemaNumber.toLong().toInt(),
+        messageType = messageType.toLong().toInt(),
+        senderId = senderId,
+        dateTimeOffMillis = dateTimeOffMillis.toLong(),
+        dxCall = dxCall,
+        dxGrid = dxGrid,
+        txFrequencyHz = txFrequencyHz.toLong(),
+        mode = mode,
+        reportSent = reportSent,
+        reportReceived = reportReceived,
+        txPower = txPower,
+        comments = comments,
+        name = name,
+        dateTimeOnMillis = dateTimeOnMillis.toLong(),
+        operatorCall = operatorCall,
+        myCall = myCall,
+        myGrid = myGrid,
+        exchangeSent = exchangeSent,
+        exchangeReceived = exchangeReceived
+      ))
 
       sendDatagram(
         host = host,
         port = port,
-        bytes = packet.toByteArray(),
+        bytes = packet,
         broadcast = broadcast,
         promise = promise
       )
